@@ -1,0 +1,20 @@
+[Unit]
+Description=StackSmith Kubernetes Node Agent
+After=network-online.target kubelet.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/stacksmith/stacksmith-k8s-agent \
+  --cert /etc/ssl/mcaster1.local/star.mcaster1.local.crt \
+  --key /etc/ssl/mcaster1.local/star.mcaster1.local.key \
+  --port 9591
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=stacksmith-k8s-agent
+
+[Install]
+WantedBy=multi-user.target

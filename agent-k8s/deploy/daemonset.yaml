@@ -1,0 +1,98 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: stacksmith-k8-agent-config
+  namespace: kube-system
+data:
+  agent.yaml: |
+    # Rendered by StackSmith bootstrap wizard at install time.
+    cluster_id: 0  # REPLACE_AT_BOOTSTRAP
+    stacksmith:
+      base_url: "https://stacksmith.mcaster1.local:9580"
+      bootstrap_token: "REPLACE_AT_BOOTSTRAP"
+      ca_bundle: "/etc/stacksmith-k8-agent/stacksmith-ca.pem"
+    api:
+      bind_addr: "0.0.0.0"
+      port: 31430
+      tls_cert: "/etc/stacksmith-k8-agent/agent-tls.crt"
+      tls_key: "/etc/stacksmith-k8-agent/agent-tls.key"
+      client_ca: "/etc/stacksmith-k8-agent/stacksmith-client-ca.pem"
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: stacksmith-k8-agent
+  namespace: kube-system
+  labels:
+    app.kubernetes.io/name: stacksmith-k8-agent
+    app.kubernetes.io/component: agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: stacksmith-k8-agent
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: stacksmith-k8-agent
+    spec:
+      serviceAccountName: stacksmith-k8-agent
+      hostNetwork: false
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: agent
+          image: registry-west.mcaster1.com/mcaster1/stacksmith-k8-agent:0.0.1
+          imagePullPolicy: IfNotPresent
+          args:
+            - "-c"
+            - "/etc/stacksmith-k8-agent/agent.yaml"
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - name: api
+              containerPort: 31430
+              hostPort: 31430
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          readinessProbe:
+            tcpSocket:
+              port: 31430
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: 31430
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          volumeMounts:
+            - name: config
+              mountPath: /etc/stacksmith-k8-agent
+              readOnly: true
+            - name: tls
+              mountPath: /etc/stacksmith-k8-agent/tls
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: stacksmith-k8-agent-config
+        - name: tls
+          secret:
+            secretName: stacksmith-k8-agent-tls
+            optional: true

@@ -1,0 +1,21 @@
+---
+app_name: Mcaster1StackSmith
+version: "0.1.0-alpha"
+
+http:
+  bind_addr: "0.0.0.0"
+  port: 9580
+  api_port: 9581
+  enable_https: true
+  tls_cert: "/etc/ssl/mcaster1/mcaster1.com-fullchain.crt"
+  tls_key: "/etc/ssl/mcaster1/mcaster1.key"
+  web_root: "/app/web"
+  fastcgi_socket: "/run/php/php8.4-fpm-stacksmith.sock"
+
+docker:
+  socket: "/var/run/docker.sock"
+  stats_interval_secs: 30
+
+log:
+  dir: "/app/logs"
+  level: "INFO"

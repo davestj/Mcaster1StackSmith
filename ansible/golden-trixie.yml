@@ -1,0 +1,237 @@
+---
+# golden-trixie.yml — StackSmith golden-image provisioner (Debian 13).
+# Run by Packer (debian13-golden.pkr.hcl) inside the build VM.
+#
+# Does: default users (mediacast1, bthl) + sudo, latest nginx (nginx.org mainline),
+# latest PHP-FPM (Sury), and embeds the StackSmith agent wired to report in to the
+# control plane. Ends with golden-image hygiene (machine-id / host keys / cloud-init).
+#
+# Vars from Packer: golden_size, agent_token, stacksmith_url.
+
+- name: Bake StackSmith Debian 13 golden image
+  hosts: all
+  become: true
+  gather_facts: true
+
+  vars:
+    agent_bin: "{{ playbook_dir }}/../agent/build/linux/stacksmith-agent"
+    agent_dest: /opt/stacksmith/bin/stacksmith-agent
+    agent_token_file: /opt/stacksmith/agent-token
+    stacksmith_url: "https://stacksmith.mcaster1.local:9580"
+    # General StackSmith access key (one key for all golden-derived VMs) — baked
+    # into every operator's authorized_keys so `ssh -i stacksmith-golden-access` works.
+    stacksmith_access_pubkey: ""
+    # Optional per-user SSH public keys (pass via -e at build time; safe to leave empty)
+    mediacast1_authorized_keys: []
+    bthl_authorized_keys: []
+    default_users:
+      - { name: mediacast1, comment: "StackSmith operator", keys_var: "mediacast1_authorized_keys" }
+      - { name: bthl,       comment: "BTHL operator",       keys_var: "bthl_authorized_keys" }
+
+  tasks:
+    # ── wait out cloud-init's first-boot apt so we don't race the dpkg lock ──
+    - name: Wait for cloud-init to finish (releases the apt/dpkg lock)
+      command: cloud-init status --wait
+      changed_when: false
+      failed_when: false
+
+    # ── base packages ──
+    - name: Install base packages
+      register: apt_base
+      until: apt_base is succeeded
+      retries: 5
+      delay: 12
+      apt:
+        name:
+          - curl
+          - wget
+          - gnupg
+          - ca-certificates
+          - apt-transport-https
+          - lsb-release
+          - debian-archive-keyring
+          - net-tools
+          - htop
+          - vim
+          - jq
+          - rsync
+          - unzip
+          - python3
+          - qemu-guest-agent
+        state: present
+        update_cache: true
+
+    # ── default users + passwordless sudo ──
+    - name: Create default users
+      user:
+        name: "{{ item.name }}"
+        comment: "{{ item.comment }}"
+        shell: /bin/bash
+        groups: sudo
+        append: true
+        create_home: true
+      loop: "{{ default_users }}"
+
+    - name: Grant passwordless sudo to default users
+      copy:
+        dest: "/etc/sudoers.d/{{ item.name }}"
+        mode: "0440"
+        content: "{{ item.name }} ALL=(ALL) NOPASSWD:ALL\n"
+        validate: "visudo -cf %s"
+      loop: "{{ default_users }}"
+
+    - name: Install the general StackSmith access key on operator users
+      authorized_key:
+        user: "{{ item.name }}"
+        key: "{{ stacksmith_access_pubkey }}"
+        state: present
+      when: stacksmith_access_pubkey | length > 0
+      loop: "{{ default_users }}"
+
+    - name: Install optional per-user authorized keys (when provided)
+      authorized_key:
+        user: "{{ item.name }}"
+        key: "{{ (lookup('vars', item.keys_var, default=[]) | join('\n')) }}"
+        state: present
+      when: (lookup('vars', item.keys_var, default=[]) | length) > 0
+      loop: "{{ default_users }}"
+
+    # ── latest nginx (nginx.org mainline) ──
+    - name: Add nginx signing key
+      get_url:
+        url: https://nginx.org/keys/nginx_signing.key
+        dest: /etc/apt/keyrings/nginx.asc
+        mode: "0644"
+
+    - name: Add nginx mainline repo
+      apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/nginx.asc] https://nginx.org/packages/mainline/debian {{ ansible_distribution_release }} nginx"
+        filename: nginx
+        state: present
+        update_cache: true
+
+    - name: Install nginx
+      apt:
+        name: nginx
+        state: present
+
+    - name: Enable nginx (starts on boot of clones)
+      systemd:
+        name: nginx
+        enabled: true
+
+    # ── latest PHP-FPM (Sury) ──
+    - name: Add Sury signing key
+      get_url:
+        url: https://packages.sury.org/php/apt.gpg
+        dest: /etc/apt/keyrings/sury-php.gpg
+        mode: "0644"
+
+    - name: Add Sury PHP repo
+      apt_repository:
+        repo: "deb [signed-by=/etc/apt/keyrings/sury-php.gpg] https://packages.sury.org/php/ {{ ansible_distribution_release }} main"
+        filename: sury-php
+        state: present
+        update_cache: true
+
+    - name: Install PHP-FPM + common modules
+      apt:
+        name:
+          - php-fpm
+          - php-cli
+          - php-common
+          - php-curl
+          - php-mbstring
+          - php-xml
+          - php-zip
+          - php-gd
+          - php-mysql
+        state: present
+
+    - name: Enable php-fpm (name resolved from installed version)
+      shell: |
+        set -e
+        svc=$(systemctl list-unit-files 'php*-fpm.service' --no-legend | awk '{print $1}' | head -1)
+        [ -n "$svc" ] && systemctl enable "$svc" && echo "enabled $svc"
+      register: phpfpm_enable
+      changed_when: "'enabled' in phpfpm_enable.stdout"
+
+    # ── StackSmith agent embed (reports in via push loop) ──
+    - name: Create StackSmith dirs
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /opt/stacksmith/bin
+        - /opt/stacksmith/logs
+
+    - name: Copy agent binary into the image
+      copy:
+        src: "{{ agent_bin }}"
+        dest: "{{ agent_dest }}"
+        mode: "0755"
+
+    - name: Write agent token
+      copy:
+        content: "{{ agent_token }}"
+        dest: "{{ agent_token_file }}"
+        mode: "0600"
+      when: agent_token | length > 0
+
+    - name: Install agent systemd unit (reports in to StackSmith)
+      copy:
+        dest: /etc/systemd/system/stacksmith-agent.service
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=StackSmith Agent
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=simple
+          Environment=STACKSMITH_URL={{ stacksmith_url }}
+          ExecStart={{ agent_dest }} -insecure -token-file {{ agent_token_file }}
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Enable agent (starts on first boot of clones, not during bake)
+      systemd:
+        name: stacksmith-agent
+        enabled: true
+        daemon_reload: true
+
+    # ── golden-image hygiene ──
+    - name: Harden SSH (disable password auth in the final image)
+      copy:
+        dest: /etc/ssh/sshd_config.d/90-golden.conf
+        mode: "0644"
+        content: "PasswordAuthentication no\nPermitRootLogin no\n"
+
+    - name: Clean apt
+      apt:
+        autoclean: true
+      changed_when: false
+
+    - name: Reset cloud-init so clones re-initialize
+      command: cloud-init clean --logs --seed
+      changed_when: false
+      failed_when: false
+
+    - name: Clear machine-id (regenerated on first boot)
+      shell: ": > /etc/machine-id; rm -f /var/lib/dbus/machine-id"
+      changed_when: false
+
+    - name: Remove SSH host keys (regenerated on first boot)
+      shell: rm -f /etc/ssh/ssh_host_*
+      changed_when: false
+
+    - name: Scrub the packer build user's authorized keys
+      file:
+        path: /home/{{ hostvars[inventory_hostname].ansible_user | default('packer') }}/.ssh/authorized_keys
+        state: absent
+      failed_when: false

@@ -1,0 +1,297 @@
+---
+# graylog — Install Graylog 6.x on Debian 13 (with MongoDB + OpenSearch)
+#
+# Required vars: graylog_root_password (override the default!)
+# Optional vars: graylog_password_secret (auto-generated if empty)
+#
+# Dependencies: mongodb, opensearch (included conditionally)
+
+# --- Include dependencies ---
+
+- name: Include MongoDB role
+  include_role:
+    name: mongodb
+  when: graylog_install_mongodb | bool
+
+- name: Include OpenSearch role
+  include_role:
+    name: opensearch
+  when: graylog_install_opensearch | bool
+
+# --- Install Graylog ---
+
+- name: Install prerequisite packages
+  apt:
+    name:
+      - gnupg
+      - curl
+      - apt-transport-https
+      - ca-certificates
+      - python3-apt
+    state: present
+    update_cache: yes
+
+- name: Download Graylog repository package
+  ansible.builtin.get_url:
+    url: "https://packages.graylog2.org/repo/packages/graylog-{{ graylog_version }}-repository_latest.deb"
+    dest: "/tmp/graylog-repository.deb"
+    mode: '0644'
+
+- name: Install Graylog repository package
+  apt:
+    deb: /tmp/graylog-repository.deb
+    state: present
+  register: graylog_repo_added
+
+- name: Update apt cache after adding Graylog repo
+  apt:
+    update_cache: yes
+  when: graylog_repo_added.changed
+
+- name: Install graylog-server
+  apt:
+    name: graylog-server
+    state: present
+
+# --- Generate secrets ---
+
+- name: Generate password_secret (256 chars) if not provided
+  set_fact:
+    graylog_password_secret_final: "{{ graylog_password_secret if graylog_password_secret | length > 0 else lookup('password', '/dev/null chars=ascii_letters,digits length=256') }}"
+
+- name: Generate root_password_sha2
+  command: "echo -n {{ graylog_root_password }}"
+  register: graylog_root_pw_echo
+  changed_when: false
+  no_log: true
+
+- name: Hash root password with SHA-256
+  shell: "echo -n '{{ graylog_root_password }}' | sha256sum | awk '{print $1}'"
+  register: graylog_root_pw_hash
+  changed_when: false
+  no_log: true
+
+# --- Configure Graylog ---
+
+- name: Configure Graylog server.conf
+  copy:
+    dest: /etc/graylog/server/server.conf
+    owner: graylog
+    group: graylog
+    mode: '0640'
+    content: |
+      # Graylog server.conf — managed by Ansible
+      #
+      # General
+      is_leader = true
+      node_id_file = /etc/graylog/server/node-id
+
+      # Secrets
+      password_secret = {{ graylog_password_secret_final }}
+      root_password_sha2 = {{ graylog_root_pw_hash.stdout }}
+      root_username = {{ graylog_root_username }}
+      root_email = {{ graylog_root_email }}
+      root_timezone = {{ graylog_root_timezone }}
+
+      # Network — web + API
+      http_bind_address = {{ graylog_http_bind_address }}
+      http_publish_uri = {{ graylog_http_publish_uri }}
+      http_external_uri = {{ graylog_http_external_uri }}
+
+      # Elasticsearch / OpenSearch
+      elasticsearch_hosts = {{ graylog_elasticsearch_hosts }}
+
+      # MongoDB
+      mongodb_uri = {{ graylog_mongodb_uri }}
+
+      # Message journal
+      message_journal_enabled = true
+      message_journal_dir = /var/lib/graylog-server/journal
+      message_journal_max_size = {{ graylog_message_journal_max_size }}
+
+      # Rotation / retention
+      rotation_strategy = count
+      elasticsearch_max_docs_per_index = 20000000
+      elasticsearch_max_number_of_indices = 20
+      retention_strategy = delete
+      elasticsearch_shards = 1
+      elasticsearch_replicas = 0
+      elasticsearch_index_prefix = graylog
+
+      # Processing
+      processbuffer_processors = 5
+      outputbuffer_processors = 3
+      processor_wait_strategy = blocking
+      ring_size = 65536
+      inputbuffer_ring_size = 65536
+      inputbuffer_processors = 2
+      inputbuffer_wait_strategy = blocking
+
+      # Content packs
+      content_packs_loader_enabled = false
+
+      # Misc
+      allow_highlighting = false
+      allow_leading_wildcard_searches = false
+      gc_warning_threshold = 1s
+  notify: restart graylog
+
+# --- JVM heap ---
+
+- name: Configure Graylog JVM heap size
+  lineinfile:
+    path: /etc/default/graylog-server
+    regexp: '^GRAYLOG_SERVER_JAVA_OPTS='
+    line: 'GRAYLOG_SERVER_JAVA_OPTS="-Xms{{ graylog_heap_size }} -Xmx{{ graylog_heap_size }} -server -XX:+UseG1GC -XX:-OmitStackTraceInFastThrow"'
+    create: yes
+  notify: restart graylog
+
+# --- Start service ---
+
+- name: Enable and start graylog-server
+  systemd:
+    name: graylog-server
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for Graylog to be ready on port {{ graylog_http_port }}
+  wait_for:
+    host: 127.0.0.1
+    port: "{{ graylog_http_port }}"
+    delay: 10
+    timeout: 180
+    state: started
+
+- name: Wait for Graylog API to respond
+  uri:
+    url: "http://127.0.0.1:{{ graylog_api_port }}/api/system/cluster/nodes"
+    method: GET
+    url_username: "{{ graylog_root_username }}"
+    url_password: "{{ graylog_root_password }}"
+    force_basic_auth: yes
+    status_code: 200
+    headers:
+      Accept: "application/json"
+  register: graylog_api_health
+  retries: 20
+  delay: 10
+  until: graylog_api_health.status == 200
+
+# --- Create default inputs ---
+
+- name: Create default inputs via Graylog API
+  when: graylog_create_default_inputs | bool
+  block:
+    - name: Get existing inputs
+      uri:
+        url: "http://127.0.0.1:{{ graylog_api_port }}/api/system/inputs"
+        method: GET
+        url_username: "{{ graylog_root_username }}"
+        url_password: "{{ graylog_root_password }}"
+        force_basic_auth: yes
+        headers:
+          Accept: "application/json"
+      register: existing_inputs
+
+    - name: Extract existing input titles
+      set_fact:
+        existing_input_titles: "{{ existing_inputs.json.inputs | map(attribute='title') | list }}"
+
+    # --- Syslog UDP input ---
+    - name: Create Syslog UDP input on port {{ graylog_input_syslog_udp_port }}
+      uri:
+        url: "http://127.0.0.1:{{ graylog_api_port }}/api/system/inputs"
+        method: POST
+        url_username: "{{ graylog_root_username }}"
+        url_password: "{{ graylog_root_password }}"
+        force_basic_auth: yes
+        headers:
+          Content-Type: "application/json"
+          Accept: "application/json"
+          X-Requested-By: "ansible"
+        body_format: json
+        body:
+          title: "Syslog UDP"
+          type: "org.graylog2.inputs.syslog.udp.SyslogUDPInput"
+          global: true
+          configuration:
+            bind_address: "0.0.0.0"
+            port: "{{ graylog_input_syslog_udp_port }}"
+            recv_buffer_size: 262144
+            override_source: null
+            force_rdns: false
+            allow_override_date: true
+            store_full_message: false
+            expand_structured_data: false
+        status_code: [201]
+      when: "'Syslog UDP' not in existing_input_titles"
+      register: syslog_input
+      changed_when: syslog_input.status == 201
+
+    # --- GELF TCP input ---
+    - name: Create GELF TCP input on port {{ graylog_input_gelf_tcp_port }}
+      uri:
+        url: "http://127.0.0.1:{{ graylog_api_port }}/api/system/inputs"
+        method: POST
+        url_username: "{{ graylog_root_username }}"
+        url_password: "{{ graylog_root_password }}"
+        force_basic_auth: yes
+        headers:
+          Content-Type: "application/json"
+          Accept: "application/json"
+          X-Requested-By: "ansible"
+        body_format: json
+        body:
+          title: "GELF TCP"
+          type: "org.graylog2.inputs.gelf.tcp.GELFTCPInput"
+          global: true
+          configuration:
+            bind_address: "0.0.0.0"
+            port: "{{ graylog_input_gelf_tcp_port }}"
+            recv_buffer_size: 1048576
+            max_message_size: 2097152
+            override_source: null
+            tls_enable: false
+            tcp_keepalive: false
+            use_null_delimiter: true
+        status_code: [201]
+      when: "'GELF TCP' not in existing_input_titles"
+      register: gelf_input
+      changed_when: gelf_input.status == 201
+
+    # --- Beats input ---
+    - name: Create Beats input on port {{ graylog_input_beats_port }}
+      uri:
+        url: "http://127.0.0.1:{{ graylog_api_port }}/api/system/inputs"
+        method: POST
+        url_username: "{{ graylog_root_username }}"
+        url_password: "{{ graylog_root_password }}"
+        force_basic_auth: yes
+        headers:
+          Content-Type: "application/json"
+          Accept: "application/json"
+          X-Requested-By: "ansible"
+        body_format: json
+        body:
+          title: "Beats"
+          type: "org.graylog.plugins.beats.Beats2Input"
+          global: true
+          configuration:
+            bind_address: "0.0.0.0"
+            port: "{{ graylog_input_beats_port }}"
+            recv_buffer_size: 1048576
+            override_source: null
+            tls_enable: false
+            tcp_keepalive: false
+            no_beats_prefix: false
+        status_code: [201]
+      when: "'Beats' not in existing_input_titles"
+      register: beats_input
+      changed_when: beats_input.status == 201
+
+- name: Display Graylog status
+  debug:
+    msg: >-
+      Graylog is running at http://{{ ansible_default_ipv4.address | default('localhost') }}:{{ graylog_http_port }}
+      — login: {{ graylog_root_username }}

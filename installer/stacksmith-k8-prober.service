@@ -1,0 +1,24 @@
+[Unit]
+Description=Mcaster1StackSmith — K8s cluster health prober
+Documentation=file:///opt/stacksmith/docs/AGENT_K8S_PLAN.md
+After=network.target mariadb.service
+Wants=mariadb.service
+
+[Service]
+Type=oneshot
+User=www-data
+Group=www-data
+ExecStart=/usr/bin/php /opt/stacksmith/scripts/k8s-prober.php
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=stacksmith-k8-prober
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/log
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

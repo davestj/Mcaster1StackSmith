@@ -1,0 +1,103 @@
+#!/bin/bash
+# iptables_base.sh.tmpl — CentOS/Fedora equivalent of ufw_base.sh.tmpl.
+# Same trust posture: deny inbound by default, allow trusted SUBNETS in
+# /root/.env to reach internal admin ports, allow public services to all.
+#
+# Renders to /root/iptables_firewall.sh on target hosts. Reads SUBNETS
+# from /root/.env. Persistence via iptables-save -> /etc/sysconfig/iptables
+# (RHEL family) or /etc/iptables/rules.v4 (modern systemd-iptables).
+
+set -e
+
+if [ -f /root/.env ]; then
+  set -a; . /root/.env; set +a
+fi
+if [ -z "$SUBNETS" ]; then
+  echo "SUBNETS not set in /root/.env" >&2
+  exit 1
+fi
+
+# ── Reset ────────────────────────────────────────────────────────────────
+iptables -F
+iptables -X
+iptables -t nat -F
+iptables -t nat -X
+iptables -t mangle -F
+iptables -t mangle -X
+iptables -P INPUT   ACCEPT
+iptables -P FORWARD ACCEPT
+iptables -P OUTPUT  ACCEPT
+
+# ── Loopback + established ───────────────────────────────────────────────
+iptables -A INPUT -i lo -j ACCEPT
+iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+iptables -A INPUT -m conntrack --ctstate INVALID -j DROP
+
+# ── Trusted SUBNETS — admin/management ports ─────────────────────────────
+ADMIN_PORTS=(22 22048 8000 8020 9090 3306 5432 2375 2376 7585 7586 10000)
+IFS=',' read -ra SUBNET_ARRAY <<< "$SUBNETS"
+for SUBNET_CIDR in "${SUBNET_ARRAY[@]}"; do
+    [ -z "$SUBNET_CIDR" ] && continue
+    echo "  trusted subnet: $SUBNET_CIDR"
+    for P in "${ADMIN_PORTS[@]}"; do
+        iptables -A INPUT -p tcp -s "$SUBNET_CIDR" --dport "$P" -j ACCEPT
+    done
+done
+
+# ── Public web ───────────────────────────────────────────────────────────
+iptables -A INPUT -p tcp --dport 80  -j ACCEPT
+iptables -A INPUT -p tcp --dport 443 -j ACCEPT
+
+# ── Authoritative DNS (BIND9) ────────────────────────────────────────────
+iptables -A INPUT -p udp --dport 53 -j ACCEPT
+iptables -A INPUT -p tcp --dport 53 -j ACCEPT
+
+# ── Mail (SMTP / submission / IMAPS / POP3S / sieve) ────────────────────
+iptables -A INPUT -p tcp --dport 25   -j ACCEPT
+iptables -A INPUT -p tcp --dport 110  -j ACCEPT
+iptables -A INPUT -p tcp --dport 143  -j ACCEPT
+iptables -A INPUT -p tcp --dport 465  -j ACCEPT
+iptables -A INPUT -p tcp --dport 587  -j ACCEPT
+iptables -A INPUT -p tcp --dport 993  -j ACCEPT
+iptables -A INPUT -p tcp --dport 995  -j ACCEPT
+iptables -A INPUT -p tcp --dport 4190 -j ACCEPT
+
+# ── Streaming ────────────────────────────────────────────────────────────
+iptables -A INPUT -p tcp --dport 8200:8600 -j ACCEPT
+iptables -A INPUT -p tcp --dport 9300:9999 -j ACCEPT
+iptables -A INPUT -p udp --dport 9300:9999 -j ACCEPT
+
+# ── Saint Synergy Sync (production from anywhere) ───────────────────────
+iptables -A INPUT -p tcp --dport 8603 -j ACCEPT
+iptables -A INPUT -p tcp --dport 8606 -j ACCEPT
+
+# ── Saint Synergy Sync staging+dev (home IP only) ───────────────────────
+iptables -A INPUT -p tcp -s 50.190.31.249 --dport 8703 -j ACCEPT
+iptables -A INPUT -p tcp -s 50.190.31.249 --dport 8706 -j ACCEPT
+iptables -A INPUT -p tcp -s 50.190.31.249 --dport 8803 -j ACCEPT
+iptables -A INPUT -p tcp -s 50.190.31.249 --dport 8806 -j ACCEPT
+
+# ── Internal RFC1918 ────────────────────────────────────────────────────
+iptables -A INPUT -s 10.0.0.0/8     -j ACCEPT
+iptables -A INPUT -s 172.16.0.0/12  -j ACCEPT
+iptables -A INPUT -s 192.168.0.0/16 -j ACCEPT
+
+# ── ICMP echo (ping) ─────────────────────────────────────────────────────
+iptables -A INPUT -p icmp --icmp-type echo-request -j ACCEPT
+
+# ── Default DROP last ────────────────────────────────────────────────────
+iptables -A INPUT   -j DROP
+iptables -A FORWARD -j DROP
+
+# ── Persist ──────────────────────────────────────────────────────────────
+if command -v iptables-save >/dev/null 2>&1; then
+    if [ -d /etc/sysconfig ]; then
+        iptables-save > /etc/sysconfig/iptables
+        echo "  persisted to /etc/sysconfig/iptables"
+    elif [ -d /etc/iptables ]; then
+        iptables-save > /etc/iptables/rules.v4
+        echo "  persisted to /etc/iptables/rules.v4"
+    fi
+fi
+
+echo "iptables base ruleset applied."

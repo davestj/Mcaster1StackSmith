@@ -1,0 +1,72 @@
+# ============================================================================
+# Mcaster1StackSmith — Celenite Stack Docker Compose
+# DevSecOps Container & Infrastructure Management
+#
+# Architecture:
+#   stacksmith = C++ daemon + PHP 8.4 FPM (manages sibling containers via socket)
+#   mariadb    = MariaDB 11 (Trixie-compatible)
+#
+# Usage:
+#   docker-compose build && docker-compose up -d
+#   https://localhost:9580  (Web UI)
+#   dstjohn / changeme123   (default admin)
+# ============================================================================
+
+services:
+  mariadb:
+    image: mariadb:11
+    container_name: stacksmith-db
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: rootpass
+      MARIADB_DATABASE: mcaster1_stacksmith
+      MARIADB_USER: DUMMY_MARIADB_USER_SET_VIA_VAULT
+      MARIADB_PASSWORD: "${DB_PASS:-changeme123}"
+    volumes:
+      - db_data:/var/lib/mysql
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
+    ports:
+      - "13307:3306"
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--su-mysql", "--connect"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - stacksmith-net
+
+  stacksmith:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: stacksmith-app
+    restart: unless-stopped
+    depends_on:
+      mariadb:
+        condition: service_healthy
+    environment:
+      DB_HOST: mariadb
+      DB_PORT: "3306"
+      DB_NAME: mcaster1_stacksmith
+      DB_USER: DUMMY_MARIADB_USER_SET_VIA_VAULT
+      DB_PASS: "${DB_PASS:-changeme123}"
+    ports:
+      - "9580:9580"
+      - "9581:9581"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - logs:/app/logs
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - stacksmith-net
+
+volumes:
+  db_data:
+    driver: local
+  logs:
+    driver: local
+
+networks:
+  stacksmith-net:
+    driver: bridge

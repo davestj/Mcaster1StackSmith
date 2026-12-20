@@ -1,0 +1,22 @@
+---
+# k8s-node defaults — override in group_vars, host_vars, or -e flags
+
+# Kubernetes version (major.minor for repo, full for package pinning)
+k8s_version: "1.32"
+k8s_minor: "1.32.0"
+
+# Container networking
+cni: "flannel"
+pod_cidr: "10.244.0.0/16"
+service_cidr: "10.96.0.0/12"
+
+# Container runtime
+containerd_version: "latest"
+
+# Node role: "worker" or "control-plane"
+node_role: "worker"
+
+# StackSmith K8s agent binary (built from k8s-agent/)
+k8s_agent_binary: "{{ playbook_dir }}/../k8s-agent/build/linux/stacksmith-k8s-agent"
+k8s_agent_port: 9591
+k8s_agent_token: ""

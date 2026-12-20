@@ -1,0 +1,26 @@
+---
+# loki defaults
+loki_version: "latest"
+loki_http_port: 3100
+loki_grpc_port: 9096
+loki_data_dir: "/var/lib/loki"
+loki_config_dir: "/etc/loki"
+loki_retention_period: "744h"
+loki_auth_enabled: false
+
+# Promtail
+promtail_http_port: 9080
+promtail_config_dir: "/etc/promtail"
+promtail_positions_dir: "/var/lib/promtail"
+promtail_loki_url: "http://localhost:3100/loki/api/v1/push"
+
+# Log paths to scrape
+promtail_scrape_syslog: true
+promtail_scrape_auth: true
+promtail_scrape_mail: true
+promtail_scrape_nginx: true
+promtail_extra_log_paths: []
+
+# Grafana repo
+grafana_repo_key_url: "https://apt.grafana.com/gpg.key"
+grafana_repo_url: "https://apt.grafana.com"

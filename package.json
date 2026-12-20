@@ -1,0 +1,28 @@
+{
+  "name": "mcaster1stacksmith",
+  "version": "1.0.0",
+  "description": "**DevSecOps Container & Infrastructure Management Platform**",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "lib": "lib"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/davestj/Mcaster1StackSmith.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/davestj/Mcaster1StackSmith/issues"
+  },
+  "homepage": "https://github.com/davestj/Mcaster1StackSmith#readme",
+  "devDependencies": {
+    "puppeteer": "^24.42.0"
+  }
+}

@@ -1,0 +1,10 @@
+---
+- name: restart loki
+  systemd:
+    name: loki
+    state: restarted
+
+- name: restart promtail
+  systemd:
+    name: promtail
+    state: restarted

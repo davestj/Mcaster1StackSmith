@@ -1,0 +1,325 @@
+---
+# loki — Install Grafana Loki + Promtail on Debian 13
+#
+# Required vars: none (all have defaults)
+# Optional vars: loki_retention_period, promtail_loki_url, promtail_extra_log_paths
+
+- name: Install prerequisite packages
+  apt:
+    name:
+      - gnupg
+      - curl
+      - apt-transport-https
+      - ca-certificates
+    state: present
+    update_cache: yes
+
+# --- Grafana apt repo (shared with Grafana, Loki, Promtail, Tempo, etc.) ---
+
+- name: Add Grafana GPG key
+  ansible.builtin.get_url:
+    url: "{{ grafana_repo_key_url }}"
+    dest: /usr/share/keyrings/grafana.asc
+    mode: '0644'
+    force: false
+
+- name: Dearmor Grafana GPG key
+  ansible.builtin.shell: |
+    gpg --dearmor < /usr/share/keyrings/grafana.asc \
+      > /usr/share/keyrings/grafana.gpg
+  args:
+    creates: /usr/share/keyrings/grafana.gpg
+
+- name: Add Grafana apt repository
+  copy:
+    dest: /etc/apt/sources.list.d/grafana.list
+    content: >-
+      deb [signed-by=/usr/share/keyrings/grafana.gpg]
+      {{ grafana_repo_url }} stable main
+    mode: '0644'
+  register: grafana_repo_added
+
+- name: Update apt cache after adding Grafana repo
+  apt:
+    update_cache: yes
+  when: grafana_repo_added.changed
+
+# --- Install Loki and Promtail ---
+
+- name: Install Loki
+  apt:
+    name: loki
+    state: present
+
+- name: Install Promtail
+  apt:
+    name: promtail
+    state: present
+
+# --- Create directories ---
+
+- name: Create Loki data directories
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: loki
+    group: loki
+    mode: '0750'
+  loop:
+    - "{{ loki_data_dir }}"
+    - "{{ loki_data_dir }}/chunks"
+    - "{{ loki_data_dir }}/boltdb-shipper-active"
+    - "{{ loki_data_dir }}/boltdb-shipper-cache"
+    - "{{ loki_data_dir }}/compactor"
+
+- name: Create Promtail positions directory
+  file:
+    path: "{{ promtail_positions_dir }}"
+    state: directory
+    owner: promtail
+    group: promtail
+    mode: '0750'
+
+# --- Configure Loki ---
+
+- name: Write Loki configuration
+  copy:
+    dest: "{{ loki_config_dir }}/config.yml"
+    owner: loki
+    group: loki
+    mode: '0640'
+    content: |
+      # Loki configuration — managed by Ansible
+      auth_enabled: {{ loki_auth_enabled | lower }}
+
+      server:
+        http_listen_port: {{ loki_http_port }}
+        grpc_listen_port: {{ loki_grpc_port }}
+        log_level: info
+
+      common:
+        path_prefix: {{ loki_data_dir }}
+        storage:
+          filesystem:
+            chunks_directory: {{ loki_data_dir }}/chunks
+            rules_directory: {{ loki_data_dir }}/rules
+        replication_factor: 1
+        ring:
+          instance_addr: 127.0.0.1
+          kvstore:
+            store: inmemory
+
+      schema_config:
+        configs:
+          - from: "2024-01-01"
+            store: tsdb
+            object_store: filesystem
+            schema: v13
+            index:
+              prefix: index_
+              period: 24h
+
+      storage_config:
+        filesystem:
+          directory: {{ loki_data_dir }}/chunks
+        tsdb_shipper:
+          active_index_directory: {{ loki_data_dir }}/boltdb-shipper-active
+          cache_location: {{ loki_data_dir }}/boltdb-shipper-cache
+
+      compactor:
+        working_directory: {{ loki_data_dir }}/compactor
+        compaction_interval: 10m
+        retention_enabled: true
+        retention_delete_delay: 2h
+        retention_delete_worker_count: 150
+        delete_request_store: filesystem
+
+      limits_config:
+        retention_period: {{ loki_retention_period }}
+        reject_old_samples: true
+        reject_old_samples_max_age: 168h
+        max_cache_freshness_per_query: 10m
+        split_queries_by_interval: 15m
+        ingestion_rate_mb: 16
+        ingestion_burst_size_mb: 32
+        per_stream_rate_limit: 5MB
+        per_stream_rate_limit_burst: 15MB
+
+      query_range:
+        align_queries_with_step: true
+
+      analytics:
+        reporting_enabled: false
+  notify: restart loki
+
+# --- Configure Promtail ---
+
+- name: Write Promtail configuration
+  copy:
+    dest: "{{ promtail_config_dir }}/config.yml"
+    owner: promtail
+    group: promtail
+    mode: '0640'
+    content: |
+      # Promtail configuration — managed by Ansible
+      server:
+        http_listen_port: {{ promtail_http_port }}
+        grpc_listen_port: 0
+
+      positions:
+        filename: {{ promtail_positions_dir }}/positions.yaml
+
+      clients:
+        - url: {{ promtail_loki_url }}
+          tenant_id: default
+          batchwait: 1s
+          batchsize: 1048576
+
+      scrape_configs:
+        # --- Syslog ---
+        {% if promtail_scrape_syslog %}
+
+        - job_name: syslog
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: syslog
+                host: {{ ansible_hostname }}
+                __path__: /var/log/syslog
+          pipeline_stages:
+            - regex:
+                expression: '^(?P<timestamp>\S+\s+\d+\s+\S+)\s+(?P<hostname>\S+)\s+(?P<app>\S+?)(\[(?P<pid>\d+)\])?:\s+(?P<message>.*)$'
+            - labels:
+                app:
+                hostname:
+        {% endif %}
+
+        # --- Auth log ---
+        {% if promtail_scrape_auth %}
+
+        - job_name: auth
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: auth
+                host: {{ ansible_hostname }}
+                __path__: /var/log/auth.log
+          pipeline_stages:
+            - regex:
+                expression: '^(?P<timestamp>\S+\s+\d+\s+\S+)\s+(?P<hostname>\S+)\s+(?P<app>\S+?)(\[(?P<pid>\d+)\])?:\s+(?P<message>.*)$'
+            - labels:
+                app:
+        {% endif %}
+
+        # --- Mail log ---
+        {% if promtail_scrape_mail %}
+
+        - job_name: mail
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: mail
+                host: {{ ansible_hostname }}
+                __path__: /var/log/mail.log
+        {% endif %}
+
+        # --- Nginx logs ---
+        {% if promtail_scrape_nginx %}
+
+        - job_name: nginx-access
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: nginx
+                log_type: access
+                host: {{ ansible_hostname }}
+                __path__: /var/log/nginx/access.log
+          pipeline_stages:
+            - regex:
+                expression: '^(?P<remote_addr>\S+) - (?P<remote_user>\S+) \[(?P<time_local>[^\]]+)\] "(?P<method>\S+) (?P<path>\S+) (?P<protocol>\S+)" (?P<status>\d+) (?P<body_bytes_sent>\d+) "(?P<http_referer>[^"]*)" "(?P<http_user_agent>[^"]*)"'
+            - labels:
+                method:
+                status:
+                path:
+
+        - job_name: nginx-error
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: nginx
+                log_type: error
+                host: {{ ansible_hostname }}
+                __path__: /var/log/nginx/error.log
+        {% endif %}
+
+        # --- Extra log paths ---
+        {% for extra in promtail_extra_log_paths %}
+
+        - job_name: "extra-{{ extra.name }}"
+          static_configs:
+            - targets:
+                - localhost
+              labels:
+                job: "{{ extra.name }}"
+                host: {{ ansible_hostname }}
+                __path__: "{{ extra.path }}"
+        {% endfor %}
+  notify: restart promtail
+
+# --- Grant promtail read access to log files ---
+
+- name: Add promtail user to adm group (log reader)
+  user:
+    name: promtail
+    groups: adm
+    append: yes
+  notify: restart promtail
+
+# --- Start services ---
+
+- name: Enable and start Loki
+  systemd:
+    name: loki
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for Loki to be ready on port {{ loki_http_port }}
+  wait_for:
+    host: 127.0.0.1
+    port: "{{ loki_http_port }}"
+    delay: 3
+    timeout: 60
+    state: started
+
+- name: Verify Loki is healthy
+  uri:
+    url: "http://127.0.0.1:{{ loki_http_port }}/ready"
+    method: GET
+    status_code: 200
+  register: loki_health
+  retries: 10
+  delay: 5
+  until: loki_health.status == 200
+
+- name: Enable and start Promtail
+  systemd:
+    name: promtail
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Verify Promtail is running
+  uri:
+    url: "http://127.0.0.1:{{ promtail_http_port }}/ready"
+    method: GET
+    status_code: 200
+  register: promtail_health
+  retries: 5
+  delay: 3
+  until: promtail_health.status == 200

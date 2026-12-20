@@ -1,0 +1,26 @@
+---
+# Bootstrap a new VM — standard provisioning
+#
+# Usage:
+#   ansible-playbook bootstrap-vm.yml -e "target=10.3.3.30 vm_hostname=mc1-mail vm_fqdn=mc1-mail.bthlcorp.local vm_ip=10.3.3.30 vm_role=mail"
+#
+# Applies: hostname, DNS, sudo, PKI, TLS cert, AD join, agent, DNS records
+
+- name: Bootstrap new VM
+  hosts: "{{ target }}"
+  become: true
+  vars:
+    pki_root_ca: "{{ playbook_dir }}/../agent/build/certs/bthlcorp-root-ca.crt"
+    pki_intermediate_ca: "{{ playbook_dir }}/../agent/build/certs/davestj-intermediate-ca.crt"
+    pki_signing_ca: "{{ playbook_dir }}/../agent/build/certs/mcaster1-signing-ca.crt"
+    tls_fullchain: "{{ playbook_dir }}/../agent/build/certs/san-fullchain.pem"
+    tls_key: "{{ playbook_dir }}/../agent/build/certs/san-key.pem"
+    agent_binary: "{{ playbook_dir }}/../agent/build/linux/stacksmith-agent"
+    agent_token: "{{ vault_agent_token | default('') }}"
+    ad_password: "{{ vault_ad_password }}"
+    dns_tsig_key: "{{ vault_dns_tsig_key | default('') }}"
+    join_ad: true
+    install_agent: true
+    add_dns: true
+  roles:
+    - vm-bootstrap

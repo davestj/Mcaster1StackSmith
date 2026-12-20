@@ -1,0 +1,157 @@
+---
+# radius — Install and configure FreeRADIUS on Debian 13
+#
+# Required vars: none (all have defaults)
+# Optional vars: radius_default_client_secret, radius_test_user, radius_extra_clients
+
+- name: Install FreeRADIUS packages
+  apt:
+    name:
+      - freeradius
+      - freeradius-utils
+      - freeradius-common
+    state: present
+    update_cache: yes
+
+# --- Configure clients.conf ---
+
+- name: Configure FreeRADIUS clients.conf
+  copy:
+    dest: /etc/freeradius/3.0/clients.conf
+    owner: freerad
+    group: freerad
+    mode: '0640'
+    content: |
+      # FreeRADIUS clients — managed by Ansible
+      #
+      # Default client for localhost / StackSmith integration
+      client {{ radius_default_client_name }} {
+          ipaddr    = {{ radius_default_client_ipaddr }}
+          secret    = {{ radius_default_client_secret }}
+          shortname = {{ radius_default_client_shortname }}
+          require_message_authenticator = no
+          nas_type  = other
+      }
+
+      {% for client in radius_extra_clients %}
+      client {{ client.name }} {
+          ipaddr    = {{ client.ipaddr }}
+          secret    = {{ client.secret }}
+          shortname = {{ client.shortname | default(client.name) }}
+          require_message_authenticator = no
+          nas_type  = other
+      }
+      {% endfor %}
+  notify: restart freeradius
+
+# --- Configure users file ---
+
+- name: Configure FreeRADIUS authorize users
+  copy:
+    dest: /etc/freeradius/3.0/mods-config/files/authorize
+    owner: freerad
+    group: freerad
+    mode: '0640'
+    content: |
+      # FreeRADIUS users — managed by Ansible
+      #
+      # Test user for verification
+      {{ radius_test_user }} Cleartext-Password := "{{ radius_test_password }}"
+          Reply-Message := "Hello %{User-Name}, authentication successful",
+          Service-Type = Framed-User,
+          Framed-Protocol = PPP
+
+      {% for user in radius_extra_users %}
+      {{ user.name }} Cleartext-Password := "{{ user.password }}"
+      {% if user.attributes is defined %}
+      {% for attr in user.attributes %}
+          {{ attr }}{{ "," if not loop.last else "" }}
+      {% endfor %}
+      {% else %}
+          Reply-Message := "Hello %{User-Name}",
+          Service-Type = Framed-User
+      {% endif %}
+
+      {% endfor %}
+      # Default deny — reject unknown users
+      DEFAULT Auth-Type := Reject
+          Reply-Message = "Access denied"
+  notify: restart freeradius
+
+# --- Configure radiusd.conf logging ---
+
+- name: Configure FreeRADIUS logging settings
+  lineinfile:
+    path: /etc/freeradius/3.0/radiusd.conf
+    regexp: "{{ item.regexp }}"
+    line: "\t{{ item.line }}"
+    backrefs: yes
+  loop:
+    - { regexp: '^\s*auth\s*=', line: "auth = {{ 'yes' if radius_log_auth else 'no' }}" }
+    - { regexp: '^\s*auth_badpass\s*=', line: "auth_badpass = {{ 'yes' if radius_log_auth_badpass else 'no' }}" }
+    - { regexp: '^\s*auth_goodpass\s*=', line: "auth_goodpass = {{ 'yes' if radius_log_auth_goodpass else 'no' }}" }
+  notify: restart freeradius
+
+# --- Enable required modules ---
+
+- name: Ensure files module is enabled (symlink)
+  file:
+    src: /etc/freeradius/3.0/mods-available/files
+    dest: /etc/freeradius/3.0/mods-enabled/files
+    state: link
+    owner: freerad
+    group: freerad
+
+- name: Ensure pap module is enabled (symlink)
+  file:
+    src: /etc/freeradius/3.0/mods-available/pap
+    dest: /etc/freeradius/3.0/mods-enabled/pap
+    state: link
+    owner: freerad
+    group: freerad
+
+# --- Verify configuration ---
+
+- name: Verify FreeRADIUS configuration syntax
+  command: freeradius -C
+  register: freeradius_configtest
+  changed_when: false
+  failed_when: freeradius_configtest.rc != 0
+
+# --- Start service ---
+
+- name: Enable and start FreeRADIUS
+  systemd:
+    name: freeradius
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for FreeRADIUS to be listening on auth port {{ radius_auth_port }}
+  wait_for:
+    host: 127.0.0.1
+    port: "{{ radius_auth_port }}"
+    delay: 2
+    timeout: 30
+    state: started
+
+# --- Test authentication ---
+
+- name: Test RADIUS authentication with radtest
+  command: >
+    radtest
+    {{ radius_test_user }}
+    {{ radius_test_password }}
+    127.0.0.1
+    0
+    {{ radius_default_client_secret }}
+  register: radtest_result
+  changed_when: false
+  failed_when: "'Access-Accept' not in radtest_result.stdout"
+  retries: 3
+  delay: 3
+  until: radtest_result.rc == 0
+
+- name: Display radtest result
+  debug:
+    msg: "RADIUS test: {{ 'PASS' if 'Access-Accept' in radtest_result.stdout else 'FAIL' }}"

@@ -1,0 +1,20 @@
+[Unit]
+Description=StackSmith Public Cloud Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/stacksmith/stacksmith-agent-public \
+  --cert /etc/ssl/mcaster1.com/mcaster1.com-fullchain.crt \
+  --key /etc/ssl/mcaster1.com/mcaster1.key \
+  --port 9590
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=stacksmith-agent-public
+
+[Install]
+WantedBy=multi-user.target

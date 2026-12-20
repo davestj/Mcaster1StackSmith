@@ -1,0 +1,25 @@
+---
+# radius (FreeRADIUS) defaults
+radius_auth_port: 1812
+radius_acct_port: 1813
+
+# Default client (for local testing / StackSmith integration)
+radius_default_client_name: "stacksmith-local"
+radius_default_client_ipaddr: "127.0.0.1"
+radius_default_client_secret: "ChangeMeRadius2024!"
+radius_default_client_shortname: "localhost"
+
+# Additional clients — list of { name, ipaddr, secret, shortname }
+radius_extra_clients: []
+
+# Test user for verification
+radius_test_user: "mc1-test"
+radius_test_password: "TestPass2024!"
+
+# Additional users — list of { name, password, attributes }
+radius_extra_users: []
+
+# Logging
+radius_log_auth: true
+radius_log_auth_badpass: true
+radius_log_auth_goodpass: false

@@ -1,0 +1,39 @@
+---
+# graylog defaults
+graylog_version: "6.1"
+graylog_http_port: 9000
+graylog_api_port: 9000
+
+# Secrets — override these in vault or host_vars
+# password_secret must be at least 64 characters; will be auto-generated if empty
+graylog_password_secret: ""
+# Root password for web UI login (plaintext — will be SHA2 hashed in config)
+graylog_root_password: "ChangeMeGraylog2024!"
+graylog_root_username: "admin"
+graylog_root_email: "davestj@gmail.com"
+graylog_root_timezone: "America/Los_Angeles"
+
+# Network
+graylog_http_bind_address: "0.0.0.0:9000"
+graylog_http_publish_uri: "http://127.0.0.1:9000/"
+graylog_http_external_uri: "http://127.0.0.1:9000/"
+
+# Backend connections
+graylog_elasticsearch_hosts: "http://localhost:9200"
+graylog_mongodb_uri: "mongodb://localhost/graylog"
+
+# JVM
+graylog_heap_size: "2g"
+
+# Message journal
+graylog_message_journal_max_size: "5gb"
+
+# Default inputs
+graylog_create_default_inputs: true
+graylog_input_syslog_udp_port: 1514
+graylog_input_gelf_tcp_port: 12201
+graylog_input_beats_port: 5044
+
+# Dependencies — set to false if MongoDB/OpenSearch already installed
+graylog_install_mongodb: true
+graylog_install_opensearch: true

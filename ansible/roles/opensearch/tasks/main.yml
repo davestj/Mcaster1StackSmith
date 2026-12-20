@@ -1,0 +1,233 @@
+---
+# opensearch — Install OpenSearch 2.x + Dashboards on Debian 13
+# Uses tarball install (apt repo SHA1 GPG key rejected by Debian 13 Trixie)
+
+- name: Install prerequisites
+  apt:
+    name: [curl, ca-certificates, default-jdk-headless]
+    state: present
+    update_cache: yes
+
+- name: Create opensearch user
+  user:
+    name: opensearch
+    system: yes
+    home: /opt/opensearch
+    shell: /usr/sbin/nologin
+    create_home: no
+
+# --- OpenSearch tarball install ---
+
+- name: Check if OpenSearch is already installed
+  stat:
+    path: /opt/opensearch/bin/opensearch
+  register: os_installed
+
+- name: Download OpenSearch tarball
+  get_url:
+    url: "https://artifacts.opensearch.org/releases/bundle/opensearch/{{ opensearch_version_full }}/opensearch-{{ opensearch_version_full }}-linux-x64.tar.gz"
+    dest: "/tmp/opensearch-{{ opensearch_version_full }}.tar.gz"
+    timeout: 120
+  when: not os_installed.stat.exists
+
+- name: Extract OpenSearch
+  unarchive:
+    src: "/tmp/opensearch-{{ opensearch_version_full }}.tar.gz"
+    dest: /opt
+    remote_src: yes
+    creates: "/opt/opensearch-{{ opensearch_version_full }}"
+  when: not os_installed.stat.exists
+
+- name: Symlink OpenSearch
+  file:
+    src: "/opt/opensearch-{{ opensearch_version_full }}"
+    dest: /opt/opensearch
+    state: link
+    force: yes
+  when: not os_installed.stat.exists
+
+- name: Set kernel tuning for OpenSearch
+  sysctl:
+    name: "{{ item.key }}"
+    value: "{{ item.value }}"
+    sysctl_set: yes
+    reload: yes
+  loop:
+    - { key: vm.max_map_count, value: "262144" }
+    - { key: fs.file-max, value: "65536" }
+
+- name: Set ownership
+  file:
+    path: "/opt/opensearch-{{ opensearch_version_full }}"
+    owner: opensearch
+    group: opensearch
+    recurse: yes
+
+- name: Create data and log dirs
+  file:
+    path: "{{ item }}"
+    state: directory
+    owner: opensearch
+    group: opensearch
+    mode: '0755'
+  loop:
+    - /var/lib/opensearch
+    - /var/log/opensearch
+
+- name: Configure opensearch.yml
+  copy:
+    dest: /opt/opensearch/config/opensearch.yml
+    owner: opensearch
+    group: opensearch
+    content: |
+      cluster.name: {{ opensearch_cluster_name }}
+      node.name: {{ opensearch_node_name | default(vm_hostname | default('opensearch-1')) }}
+      path.data: /var/lib/opensearch
+      path.logs: /var/log/opensearch
+      network.host: 0.0.0.0
+      discovery.type: single-node
+      plugins.security.disabled: true
+      compatibility.override_main_response_version: true
+  notify: restart opensearch
+
+- name: Set JVM heap size
+  copy:
+    dest: /opt/opensearch/config/jvm.options.d/heap.options
+    owner: opensearch
+    group: opensearch
+    content: |
+      -Xms{{ opensearch_heap_size }}
+      -Xmx{{ opensearch_heap_size }}
+  notify: restart opensearch
+
+- name: Install OpenSearch systemd service
+  copy:
+    dest: /etc/systemd/system/opensearch.service
+    content: |
+      [Unit]
+      Description=OpenSearch
+      After=network.target
+
+      [Service]
+      Type=simple
+      User=opensearch
+      Group=opensearch
+      LimitNOFILE=65536
+      LimitMEMLOCK=infinity
+      Environment=OPENSEARCH_HOME=/opt/opensearch
+      Environment=JAVA_HOME=/opt/opensearch/jdk
+      WorkingDirectory=/opt/opensearch
+      ExecStart=/opt/opensearch/bin/opensearch
+      Restart=on-failure
+      RestartSec=10
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart opensearch
+
+- name: Enable and start OpenSearch
+  systemd:
+    name: opensearch
+    enabled: yes
+    state: started
+    daemon_reload: yes
+
+- name: Wait for OpenSearch to start
+  wait_for:
+    port: 9200
+    delay: 10
+    timeout: 120
+
+- name: Verify OpenSearch is running
+  uri:
+    url: http://localhost:9200
+    return_content: yes
+  register: os_health
+  retries: 5
+  delay: 5
+  until: os_health.status == 200
+
+# --- OpenSearch Dashboards tarball install ---
+
+- name: Check if Dashboards is installed
+  stat:
+    path: /opt/opensearch-dashboards/bin/opensearch-dashboards
+  register: osd_installed
+
+- name: Download OpenSearch Dashboards tarball
+  get_url:
+    url: "https://artifacts.opensearch.org/releases/bundle/opensearch-dashboards/{{ opensearch_version_full }}/opensearch-dashboards-{{ opensearch_version_full }}-linux-x64.tar.gz"
+    dest: "/tmp/opensearch-dashboards-{{ opensearch_version_full }}.tar.gz"
+    timeout: 120
+  when: not osd_installed.stat.exists
+
+- name: Extract OpenSearch Dashboards
+  unarchive:
+    src: "/tmp/opensearch-dashboards-{{ opensearch_version_full }}.tar.gz"
+    dest: /opt
+    remote_src: yes
+    creates: "/opt/opensearch-dashboards-{{ opensearch_version_full }}"
+  when: not osd_installed.stat.exists
+
+- name: Symlink Dashboards
+  file:
+    src: "/opt/opensearch-dashboards-{{ opensearch_version_full }}"
+    dest: /opt/opensearch-dashboards
+    state: link
+    force: yes
+  when: not osd_installed.stat.exists
+
+- name: Set Dashboards ownership
+  file:
+    path: "/opt/opensearch-dashboards-{{ opensearch_version_full }}"
+    owner: opensearch
+    group: opensearch
+    recurse: yes
+
+- name: Configure opensearch_dashboards.yml
+  copy:
+    dest: /opt/opensearch-dashboards/config/opensearch_dashboards.yml
+    owner: opensearch
+    group: opensearch
+    content: |
+      server.host: "0.0.0.0"
+      server.port: 5601
+      opensearch.hosts: ["http://localhost:9200"]
+      opensearch_security.multitenancy.enabled: false
+      opensearch_security.readonly_mode.roles: ["kibana_read_only"]
+  notify: restart opensearch-dashboards
+
+- name: Install Dashboards systemd service
+  copy:
+    dest: /etc/systemd/system/opensearch-dashboards.service
+    content: |
+      [Unit]
+      Description=OpenSearch Dashboards
+      After=opensearch.service
+
+      [Service]
+      Type=simple
+      User=opensearch
+      Group=opensearch
+      Environment=NODE_HOME=/opt/opensearch-dashboards/node
+      WorkingDirectory=/opt/opensearch-dashboards
+      ExecStart=/opt/opensearch-dashboards/bin/opensearch-dashboards
+      Restart=on-failure
+      RestartSec=10
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: restart opensearch-dashboards
+
+- name: Enable and start Dashboards
+  systemd:
+    name: opensearch-dashboards
+    enabled: yes
+    state: started
+    daemon_reload: yes
+
+- name: Wait for Dashboards to start
+  wait_for:
+    port: 5601
+    delay: 10
+    timeout: 120

@@ -1,0 +1,11 @@
+# Terraform — never commit secrets or local state
+backend.hcl            # holds the MinIO access/secret key
+.terraform/            # provider plugins, module cache
+.terraform.lock.hcl    # provider checksum lock (optional to commit; excluded here)
+*.tfstate              # state must live in MinIO, never on disk in the repo
+*.tfstate.*
+*.tfstate.backup
+crash.log
+override.tf
+override.tf.json
+*.auto.tfvars

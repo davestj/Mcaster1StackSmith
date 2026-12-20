@@ -1,0 +1,77 @@
+# -*- mode: ruby -*-
+# Vagrantfile for testing StackSmith VM provisioning
+# Usage: vagrant up mc1-logs-test && vagrant ssh mc1-logs-test
+
+Vagrant.configure("2") do |config|
+  config.vm.box = "debian/trixie64"
+  config.vm.synced_folder ".", "/vagrant", disabled: true
+
+  # Test: mc1-logs (OpenSearch + Loki)
+  config.vm.define "mc1-logs-test", autostart: false do |vm|
+    vm.vm.hostname = "mc1-logs-test"
+    vm.vm.network "private_network", ip: "192.168.56.10"
+    vm.vm.provider "virtualbox" do |vb|
+      vb.name = "mc1-logs-test"
+      vb.memory = 4096
+      vb.cpus = 2
+    end
+    vm.vm.provision "ansible" do |ansible|
+      ansible.playbook = "../ansible/golden-image.yml"
+      ansible.extra_vars = {
+        vm_hostname: "mc1-logs-test",
+        vm_fqdn: "mc1-logs-test.local",
+        vm_ip: "192.168.56.10",
+        vm_role: "opensearch",
+        join_ad: false,
+        add_dns: false,
+        install_agent: false
+      }
+    end
+  end
+
+  # Test: mc1-graylog
+  config.vm.define "mc1-graylog-test", autostart: false do |vm|
+    vm.vm.hostname = "mc1-graylog-test"
+    vm.vm.network "private_network", ip: "192.168.56.11"
+    vm.vm.provider "virtualbox" do |vb|
+      vb.name = "mc1-graylog-test"
+      vb.memory = 4096
+      vb.cpus = 2
+    end
+    vm.vm.provision "ansible" do |ansible|
+      ansible.playbook = "../ansible/golden-image.yml"
+      ansible.extra_vars = {
+        vm_hostname: "mc1-graylog-test",
+        vm_fqdn: "mc1-graylog-test.local",
+        vm_ip: "192.168.56.11",
+        vm_role: "graylog",
+        join_ad: false,
+        add_dns: false,
+        install_agent: false
+      }
+    end
+  end
+
+  # Test: generic VM
+  config.vm.define "mc1-generic-test", autostart: false do |vm|
+    vm.vm.hostname = "mc1-generic-test"
+    vm.vm.network "private_network", ip: "192.168.56.12"
+    vm.vm.provider "virtualbox" do |vb|
+      vb.name = "mc1-generic-test"
+      vb.memory = 2048
+      vb.cpus = 2
+    end
+    vm.vm.provision "ansible" do |ansible|
+      ansible.playbook = "../ansible/golden-image.yml"
+      ansible.extra_vars = {
+        vm_hostname: "mc1-generic-test",
+        vm_fqdn: "mc1-generic-test.local",
+        vm_ip: "192.168.56.12",
+        vm_role: "generic",
+        join_ad: false,
+        add_dns: false,
+        install_agent: false
+      }
+    end
+  end
+end

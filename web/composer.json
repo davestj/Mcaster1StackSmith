@@ -1,0 +1,12 @@
+{
+    "autoload-dev": {
+        "psr-4": {
+            "StackSmith\\Tests\\Support\\Helper\\": "tests/Support/Helper/"
+        }
+    },
+    "require-dev": {
+        "codeception/codeception": "^5.3",
+        "codeception/module-phpbrowser": "^4.0",
+        "codeception/module-asserts": "^3.3"
+    }
+}

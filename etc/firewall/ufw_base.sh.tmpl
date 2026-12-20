@@ -1,0 +1,105 @@
+#!/bin/bash
+
+set -e
+
+# Load .env file if it exists
+if [ -f /root/.env ]; then
+  export $(grep -v '^#' .env | xargs)
+fi
+
+# Ensure SUBNETS is set
+if [ -z "$SUBNETS" ]; then
+  echo "❌ SUBNETS environment variable not set in .env"
+  exit 1
+fi
+
+# Reset UFW (careful!)
+ufw --force reset
+
+# Default policies
+ufw default deny incoming
+ufw default allow outgoing
+
+# 🔐 Allow traffic from each subnet in SUBNETS
+IFS=',' read -ra SUBNET_ARRAY <<< "$SUBNETS"
+for SUBNET_CIDR in "${SUBNET_ARRAY[@]}"; do
+  echo "⚙️ Allowing subnet $SUBNET_CIDR"
+  ufw allow from ${SUBNET_CIDR} to any port 22 proto tcp
+  ufw allow from ${SUBNET_CIDR} to any port 22048 proto tcp
+  ufw allow from ${SUBNET_CIDR} to any port 8000 proto tcp
+  ufw allow from ${SUBNET_CIDR} to any port 8020 proto tcp
+  ufw allow from ${SUBNET_CIDR} to any port 9090 proto tcp
+  ufw allow from ${SUBNET_CIDR} to any port 3306 proto tcp
+  ufw allow from ${SUBNET_CIDR} to any port 5432 proto tcp
+  ufw allow from ${SUBNET_CIDR} to any port 2375 proto tcp
+  ufw allow from ${SUBNET_CIDR} to any port 2376 proto tcp
+  # Mcaster1DBOpsMan (web frontend + API)
+  ufw allow from ${SUBNET_CIDR} to any port 7585 proto tcp
+  ufw allow from ${SUBNET_CIDR} to any port 7586 proto tcp
+  ufw allow from ${SUBNET_CIDR} to any port 10000 proto tcp
+done
+
+# Saint Synergy Sync
+# # We allow production HTTPS from anywhere
+ufw allow 8603/tcp
+
+# We allow production HTTP redirect from anywhere
+ufw allow 8606/tcp
+
+# We allow staging HTTPS only from your home IP
+ufw allow from 50.190.31.249 to any port 8703 proto tcp
+
+# We allow staging HTTP redirect only from your home IP
+ufw allow from 50.190.31.249 to any port 8706 proto tcp
+
+# We allow development HTTPS only from your home IP
+ufw allow from 50.190.31.249 to any port 8803 proto tcp
+
+# We allow development HTTP redirect only from your home IP
+ufw allow from 50.190.31.249 to any port 8806 proto tcp
+
+# 🌐 Public services
+ufw allow 80/tcp
+ufw allow 443/tcp
+
+# Authoritative DNS (BIND9 ns0/ns1 public nameservers)
+# We open 53/udp for normal DNS queries and 53/tcp for EDNS0
+# fallback when responses exceed the UDP payload ceiling, and
+# for TSIG-gated AXFR zone transfers between our two nameservers.
+ufw allow 53/udp
+ufw allow 53/tcp
+#ufw allow 22/tcp
+#ufw allow 22048/tcp
+# ✉️ Email
+#ufw allow 25/tcp
+ufw allow 465/tcp
+ufw allow 587/tcp
+#ufw allow 143/tcp
+ufw allow 993/tcp
+
+# 📡 Streaming
+ufw allow 8200:8600/tcp
+ufw allow 9300:9999/tcp
+ufw allow 9300:9999/udp
+
+# 🧠 Local/Internal
+ufw allow in on lo
+ufw allow from 10.0.0.0/8
+ufw allow from 172.16.0.0/12
+ufw allow from 192.168.0.0/16
+
+# ✅ Enable firewall
+ufw --force enable
+
+echo "✅ UFW configuration complete."
+
+
+# ── Mail Server Ports (public) ──
+ufw allow 25/tcp comment 'SMTP inbound'
+ufw allow 110/tcp comment 'POP3'
+ufw allow 143/tcp comment 'IMAP'
+ufw allow 465/tcp comment 'SMTPS'
+ufw allow 587/tcp comment 'Submission'
+ufw allow 993/tcp comment 'IMAPS'
+ufw allow 995/tcp comment 'POP3S'
+ufw allow 4190/tcp comment 'ManageSieve'

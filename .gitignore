@@ -1,0 +1,5 @@
+agent-public/stacksmith-agent-public
+agent-public/build/
+agent/build/
+log/
+vendor/bundle/

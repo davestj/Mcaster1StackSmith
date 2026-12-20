@@ -1,0 +1,14 @@
+.git
+.gitignore
+*.md
+CLAUDE.md
+CHANGELOG.md
+README.md
+ansible/
+build/
+logs/
+desktop/
+installer/
+.DS_Store
+docker-compose.yml
+.dockerignore

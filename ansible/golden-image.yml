@@ -1,0 +1,75 @@
+---
+# Golden image provisioner — called by Packer
+# Configures base OS, PKI, user, agent, and role-specific packages
+#
+# Variables (passed by Packer):
+#   vm_hostname, vm_fqdn, vm_ip, vm_role
+
+- name: Bake golden image
+  hosts: all
+  become: true
+  vars:
+    pki_root_ca: "{{ playbook_dir }}/../agent/build/certs/bthlcorp-root-ca.crt"
+    pki_intermediate_ca: "{{ playbook_dir }}/../agent/build/certs/davestj-intermediate-ca.crt"
+    pki_signing_ca: "{{ playbook_dir }}/../agent/build/certs/mcaster1-signing-ca.crt"
+    tls_fullchain: "{{ playbook_dir }}/../agent/build/certs/san-fullchain.pem"
+    tls_key: "{{ playbook_dir }}/../agent/build/certs/san-key.pem"
+    agent_binary: "{{ playbook_dir }}/../agent/build/linux/stacksmith-agent"
+    join_ad: false          # Don't join AD during image bake — do it at deploy time
+    install_agent: true
+    add_dns: false          # DNS added by Terraform at deploy time
+  roles:
+    - vm-bootstrap
+
+  tasks:
+    # Base packages for all golden images
+    - name: Install common packages
+      apt:
+        name:
+          - curl
+          - wget
+          - gnupg
+          - apt-transport-https
+          - net-tools
+          - htop
+          - vim
+          - jq
+          - rsync
+          - unzip
+          - ca-certificates
+          # software-properties-common is Ubuntu-only, skip on Debian
+          - dirmngr
+          - lsb-release
+          - python3
+          - python3-pip
+        state: present
+        update_cache: yes
+
+    # Fluent Bit — installed on every VM for log shipping
+    - name: Add Fluent Bit repo key
+      shell: curl -fsSL https://packages.fluentbit.io/fluentbit.key | gpg --dearmor -o /usr/share/keyrings/fluentbit-keyring.gpg
+      args:
+        creates: /usr/share/keyrings/fluentbit-keyring.gpg
+
+    - name: Add Fluent Bit repo
+      copy:
+        dest: /etc/apt/sources.list.d/fluent-bit.list
+        content: "deb [signed-by=/usr/share/keyrings/fluentbit-keyring.gpg] https://packages.fluentbit.io/debian/bookworm bookworm main\n"
+
+    - name: Install Fluent Bit
+      apt:
+        name: fluent-bit
+        state: present
+        update_cache: yes
+      ignore_errors: yes
+
+    # Clean up for image
+    - name: Clean apt cache
+      apt:
+        autoclean: yes
+
+    - name: Clear machine-id (regenerated on first boot)
+      shell: truncate -s0 /etc/machine-id
+
+    - name: Clear SSH host keys (regenerated on first boot)
+      shell: rm -f /etc/ssh/ssh_host_*

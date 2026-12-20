@@ -1,0 +1,135 @@
+---
+# vm-bootstrap — Standard provisioning for every new VM
+# Applies: hostname, DNS, sudo, SSH key, PKI, AD join, agent, DB registration
+#
+# Required vars:
+#   vm_hostname: short hostname (e.g. mc1-mail)
+#   vm_fqdn: full name (e.g. mc1-mail.bthlcorp.local)
+#   vm_ip: static IP
+#   vm_role: purpose label (e.g. mail, k8s-worker, dns)
+
+- name: Set hostname
+  hostname:
+    name: "{{ vm_hostname }}"
+
+- name: Configure /etc/hosts
+  copy:
+    dest: /etc/hosts
+    content: |
+      127.0.0.1 {{ vm_hostname }} {{ vm_fqdn }} localhost
+      {{ vm_ip }} {{ vm_hostname }} {{ vm_fqdn }}
+
+- name: Set DNS resolver
+  copy:
+    dest: /etc/resolv.conf
+    content: |
+      nameserver 10.3.3.179
+      search bthlcorp.local mcaster1.local casterclub.local
+
+- name: Fix sudo for dstjohn
+  copy:
+    dest: /etc/sudoers.d/dstjohn
+    content: "dstjohn ALL=(ALL) NOPASSWD: ALL\n"
+    mode: '0440'
+
+- name: Deploy PKI CA certificates
+  copy:
+    src: "{{ item.src }}"
+    dest: "/usr/local/share/ca-certificates/{{ item.name }}"
+  loop:
+    - { src: "{{ pki_root_ca }}", name: bthlcorp-root-ca.crt }
+    - { src: "{{ pki_intermediate_ca }}", name: davestj-intermediate-ca.crt }
+    - { src: "{{ pki_signing_ca }}", name: mcaster1-signing-ca.crt }
+
+- name: Update CA trust store
+  command: update-ca-certificates
+
+- name: Create SSL directory
+  file:
+    path: /etc/ssl/mcaster1.local
+    state: directory
+    mode: '0755'
+
+- name: Deploy TLS wildcard cert (fullchain)
+  copy:
+    src: "{{ tls_fullchain }}"
+    dest: /etc/ssl/mcaster1.local/fullchain.pem
+    mode: '0644'
+
+- name: Deploy TLS private key
+  copy:
+    src: "{{ tls_key }}"
+    dest: /etc/ssl/mcaster1.local/star.mcaster1.local.key
+    mode: '0600'
+
+- name: Join AD domain
+  block:
+    - name: Install AD join prerequisites
+      apt:
+        name: [realmd, sssd, sssd-tools, adcli, packagekit, samba-common-bin]
+        state: present
+        update_cache: yes
+
+    - name: Check current domain membership
+      command: realm list
+      register: realm_status
+      changed_when: false
+
+    - name: Join bthlcorp.local domain
+      shell: "echo '{{ ad_password }}' | realm join bthlcorp.local -U Administrator --install=/"
+      when: "'bthlcorp.local' not in realm_status.stdout"
+      no_log: true
+  when: join_ad | default(true) | bool
+
+- name: Install stacksmith-agent
+  block:
+    - name: Create agent directories
+      file:
+        path: "{{ item }}"
+        state: directory
+      loop:
+        - /opt/stacksmith/bin
+        - /opt/stacksmith/logs
+
+    - name: Copy agent binary
+      copy:
+        src: "{{ agent_binary }}"
+        dest: /opt/stacksmith/bin/stacksmith-agent
+        mode: '0755'
+
+    - name: Write agent token
+      copy:
+        content: "{{ agent_token }}"
+        dest: /opt/stacksmith/agent-token
+        mode: '0600'
+
+    - name: Install agent systemd service
+      copy:
+        dest: /etc/systemd/system/stacksmith-agent.service
+        content: |
+          [Unit]
+          Description=StackSmith Agent
+          After=network-online.target
+          [Service]
+          Type=simple
+          ExecStart=/opt/stacksmith/bin/stacksmith-agent -cert /etc/ssl/mcaster1.local/fullchain.pem -key /etc/ssl/mcaster1.local/star.mcaster1.local.key -token-file /opt/stacksmith/agent-token
+          Restart=always
+          RestartSec=5
+          [Install]
+          WantedBy=multi-user.target
+
+    - name: Enable and start agent
+      systemd:
+        name: stacksmith-agent
+        enabled: true
+        state: started
+        daemon_reload: true
+  when: install_agent | default(true) | bool
+
+- name: Add DNS records
+  delegate_to: localhost
+  block:
+    - name: Add A record
+      shell: "printf 'server 10.3.3.179\\nzone {{ vm_fqdn.split('.')[-2:] | join('.') }}\\nupdate add {{ vm_fqdn }}. 300 A {{ vm_ip }}\\nsend\\n' | nsupdate -y 'hmac-sha256:rndc-key:{{ dns_tsig_key }}'"
+      when: dns_tsig_key is defined
+  when: add_dns | default(true) | bool

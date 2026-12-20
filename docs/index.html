@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mcaster1StackSmith — Documentation</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Inter',-apple-system,sans-serif;background:#000;color:#e2e8f0;line-height:1.7;padding:2rem;max-width:900px;margin:0 auto}
+h1{font-size:1.8rem;margin-bottom:.5rem;background:linear-gradient(135deg,#10b981,#06b6d4);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text}
+h2{font-size:1.2rem;margin:2rem 0 .8rem;color:#10b981;border-bottom:1px solid #1c1c42;padding-bottom:.3rem}
+h3{font-size:1rem;margin:1.2rem 0 .5rem;color:#06b6d4}
+p{margin-bottom:.8rem;color:#94a3b8}
+code{background:#0f0f24;padding:.15rem .4rem;border-radius:3px;font-size:.85em;color:#10b981}
+pre{background:#0f0f24;border:1px solid #1c1c42;border-radius:8px;padding:1rem;overflow-x:auto;margin:.8rem 0;font-size:.82rem;color:#94a3b8}
+table{width:100%;border-collapse:collapse;margin:.8rem 0;font-size:.85rem}
+th{text-align:left;padding:.5rem .7rem;background:#0c0c1e;color:#64748b;font-size:.75rem;text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid #1c1c42}
+td{padding:.5rem .7rem;border-bottom:1px solid #1c1c42;color:#94a3b8}
+a{color:#06b6d4}
+.badge{display:inline-block;padding:.1rem .4rem;border-radius:4px;font-size:.72rem;font-weight:600;text-transform:uppercase}
+.badge-ok{background:rgba(16,185,129,.15);color:#10b981}
+.badge-plan{background:rgba(100,116,139,.15);color:#64748b}
+.arch{background:#0f0f24;border:1px solid #1c1c42;border-radius:10px;padding:1.5rem;margin:1rem 0;font-family:'Courier New',monospace;font-size:.85rem;line-height:1.8;color:#94a3b8}
+</style>
+</head>
+<body>
+
+<h1>Mcaster1StackSmith</h1>
+<p>DevSecOps Container & Infrastructure Management Platform</p>
+<p style="font-size:.82rem;color:#64748b">Version 0.1.0-alpha &bull; Celenite Stack Architecture &bull; &copy; 2026 MCaster1 LLC</p>
+
+<h2>Architecture — Celenite Stack</h2>
+<p>StackSmith uses the <strong>Celenite Stack</strong> architecture — a compiled C++ daemon as the application core with multiple frontend consumers. The "C" in Celenite encodes the C++ foundation.</p>
+
+<div class="arch">
+C++ daemon (mcaster1-stacksmith)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;├── HTTPS server (:9580) with TLS 1.3<br>
+&nbsp;&nbsp;&nbsp;&nbsp;├── Docker Engine API client (Unix socket)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;├── FastCGI → PHP 8.4 FPM (web admin UI)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;├── REST API (/api/v1/*)<br>
+&nbsp;&nbsp;&nbsp;&nbsp;└── [Future] Qt6 desktop connects via API<br>
+<br>
+Docker socket mount → manages sibling containers from inside its own container
+</div>
+
+<h2>Quick Start</h2>
+<pre>docker-compose build && docker-compose up -d
+# Open https://localhost:9580
+# Login: dstjohn / changeme123</pre>
+
+<h2>Phase Status</h2>
+<table>
+<tr><th>Phase</th><th>Description</th><th>Status</th></tr>
+<tr><td>1</td><td>C++ daemon + PHP web + DB + Docker API + 16 pages</td><td><span class="badge badge-ok">Complete</span></td></tr>
+<tr><td>2</td><td>Container management: create, build, exec, stats</td><td><span class="badge badge-plan">Planned</span></td></tr>
+<tr><td>3</td><td>Security: credential vault, image scanning, SMS alerts</td><td><span class="badge badge-plan">Planned</span></td></tr>
+<tr><td>4</td><td>Kubernetes: kubeconfig, pods, deployments, Helm</td><td><span class="badge badge-plan">Planned</span></td></tr>
+<tr><td>5</td><td>Cloud registries: ECR, ECS, EKS, ACR, AKS</td><td><span class="badge badge-plan">Planned</span></td></tr>
+<tr><td>6</td><td>Qt6 desktop app (Docker Desktop replacement)</td><td><span class="badge badge-plan">Planned</span></td></tr>
+<tr><td>7</td><td>Package + infra: Homebrew, Chocolatey, nginx</td><td><span class="badge badge-plan">Planned</span></td></tr>
+<tr><td>8</td><td>Installers, documentation, Ansible deployment</td><td><span class="badge badge-plan">Planned</span></td></tr>
+</table>
+
+<h2>API Reference</h2>
+<table>
+<tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
+<tr><td>GET</td><td><code>/api/v1/health</code></td><td>Health check + version + architecture</td></tr>
+<tr><td>GET</td><td><code>/api/v1/docker/info</code></td><td>Docker daemon system info</td></tr>
+<tr><td>GET</td><td><code>/api/v1/containers?all=1</code></td><td>List containers</td></tr>
+<tr><td>POST</td><td><code>/api/v1/containers/{id}/start</code></td><td>Start container</td></tr>
+<tr><td>POST</td><td><code>/api/v1/containers/{id}/stop</code></td><td>Stop container</td></tr>
+<tr><td>POST</td><td><code>/api/v1/containers/{id}/restart</code></td><td>Restart container</td></tr>
+<tr><td>DELETE</td><td><code>/api/v1/containers/{id}/remove</code></td><td>Remove container</td></tr>
+<tr><td>GET</td><td><code>/api/v1/containers/{id}/logs</code></td><td>Container logs</td></tr>
+<tr><td>GET</td><td><code>/api/v1/containers/{id}/inspect</code></td><td>Full container JSON</td></tr>
+<tr><td>GET</td><td><code>/api/v1/containers/{id}/stats</code></td><td>Container resource usage</td></tr>
+<tr><td>GET</td><td><code>/api/v1/images</code></td><td>List images</td></tr>
+<tr><td>GET</td><td><code>/api/v1/volumes</code></td><td>List volumes</td></tr>
+<tr><td>GET</td><td><code>/api/v1/networks</code></td><td>List networks</td></tr>
+</table>
+
+<h2>Database</h2>
+<p>MariaDB 11 with 19 tables: users, sessions, audit_log, docker_hosts, container_snapshots, compose_stacks, image_scans, k8s_clusters, k8s_snapshots, registries, registry_repos, credentials, credential_access_log, alert_rules, alert_history, sms_config, package_snapshots, nginx_configs, settings.</p>
+<p><strong>No foreign key constraints.</strong> All queries use prepared statements.</p>
+
+<h2>Technology Stack</h2>
+<table>
+<tr><th>Component</th><th>Choice</th></tr>
+<tr><td>Compiled Core</td><td>C++17 (daemon), C++20/Qt6 (desktop)</td></tr>
+<tr><td>Web Frontend</td><td>PHP 8.4 FPM (FastCGI)</td></tr>
+<tr><td>Container OS</td><td>Debian Trixie (testing)</td></tr>
+<tr><td>Database</td><td>MariaDB 11</td></tr>
+<tr><td>Container API</td><td>Docker Engine v1.45 (Unix socket)</td></tr>
+<tr><td>Build</td><td>Makefile + Docker multi-stage</td></tr>
+<tr><td>Security</td><td>TLS 1.3, AES-256-GCM vault, Argon2id, audit trail</td></tr>
+</table>
+
+<h2>Links</h2>
+<p><a href="https://mcaster1.com">mcaster1.com</a> &bull; <a href="https://mediacast.one">mediacast.one</a> &bull; <a href="https://github.com/davestj">github.com/davestj</a></p>
+
+</body>
+</html>

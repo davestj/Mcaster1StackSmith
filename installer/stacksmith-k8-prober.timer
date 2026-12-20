@@ -1,0 +1,13 @@
+[Unit]
+Description=Mcaster1StackSmith — K8s cluster health prober (every 5 minutes)
+Requires=stacksmith-k8-prober.service
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=15s
+Unit=stacksmith-k8-prober.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

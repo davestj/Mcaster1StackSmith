@@ -1,0 +1,130 @@
+---
+# StackSmith Agent Deployment Playbook
+# Deploys the Go agent binary to all hypervisor hosts
+#
+# Usage:
+#   ansible-playbook deploy-agent.yml                    # all hosts
+#   ansible-playbook deploy-agent.yml -l kvm_hosts       # KVM only
+#   ansible-playbook deploy-agent.yml -l hyperv_hosts    # Hyper-V only
+#   ansible-playbook deploy-agent.yml -e "build=true"    # rebuild first
+
+- name: Build StackSmith Agent
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    agent_dir: "{{ playbook_dir }}/../agent"
+  tasks:
+    - name: Build Linux binary
+      command: make linux
+      args:
+        chdir: "{{ agent_dir }}"
+      when: build | default(false) | bool
+
+    - name: Build Windows binary
+      command: make windows
+      args:
+        chdir: "{{ agent_dir }}"
+      when: build | default(false) | bool
+
+- name: Deploy Agent to KVM Hosts (Linux)
+  hosts: kvm_hosts
+  become: true
+  vars:
+    agent_bin: "{{ playbook_dir }}/../agent/build/linux/stacksmith-agent"
+    agent_dest: /opt/stacksmith/bin/stacksmith-agent
+    agent_token_file: /opt/stacksmith/agent-token
+    agent_port: 9590
+    cert_file: /etc/ssl/mcaster1.local/star.mcaster1.local.crt
+    key_file: /etc/ssl/mcaster1.local/star.mcaster1.local.key
+    fullchain_file: /etc/ssl/mcaster1.local/fullchain.pem
+  tasks:
+    - name: Create directories
+      file:
+        path: "{{ item }}"
+        state: directory
+        mode: '0755'
+      loop:
+        - /opt/stacksmith/bin
+        - /opt/stacksmith/logs
+
+    - name: Copy agent binary
+      copy:
+        src: "{{ agent_bin }}"
+        dest: "{{ agent_dest }}"
+        mode: '0755'
+      notify: restart agent
+
+    - name: Ensure agent token exists
+      copy:
+        content: "{{ agent_token }}"
+        dest: "{{ agent_token_file }}"
+        mode: '0600'
+      when: agent_token is defined
+
+    - name: Install systemd service
+      copy:
+        dest: /etc/systemd/system/stacksmith-agent.service
+        content: |
+          [Unit]
+          Description=StackSmith Agent
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=simple
+          ExecStart={{ agent_dest }} -cert {{ fullchain_file }} -key {{ key_file }} -token-file {{ agent_token_file }}
+          Restart=always
+          RestartSec=5
+
+          [Install]
+          WantedBy=multi-user.target
+      notify: restart agent
+
+    - name: Enable and start agent
+      systemd:
+        name: stacksmith-agent
+        enabled: true
+        state: started
+        daemon_reload: true
+
+  handlers:
+    - name: restart agent
+      systemd:
+        name: stacksmith-agent
+        state: restarted
+        daemon_reload: true
+
+- name: Deploy Agent to Hyper-V Hosts (Windows)
+  hosts: hyperv_hosts
+  gather_facts: false
+  vars:
+    agent_bin: "{{ playbook_dir }}/../agent/build/windows/stacksmith-agent.exe"
+    agent_dest: 'C:\stacksmith\stacksmith-agent.exe'
+    cert_file: 'C:\stacksmith\cert.crt'
+    key_file: 'C:\stacksmith\cert.key'
+    token_file: 'C:\stacksmith\agent-token'
+  tasks:
+    - name: Create stacksmith directory
+      win_file:
+        path: 'C:\stacksmith'
+        state: directory
+
+    - name: Copy agent binary
+      win_copy:
+        src: "{{ agent_bin }}"
+        dest: "{{ agent_dest }}"
+
+    - name: Stop existing agent
+      win_shell: Stop-Process -Name stacksmith-agent -Force -ErrorAction SilentlyContinue
+      ignore_errors: true
+
+    - name: Register scheduled task
+      win_shell: |
+        Unregister-ScheduledTask -TaskName 'StackSmithAgent' -Confirm:$false -ErrorAction SilentlyContinue
+        $action = New-ScheduledTaskAction -Execute '{{ agent_dest }}' -Argument '-cert {{ cert_file }} -key {{ key_file }} -token-file {{ token_file }}'
+        $trigger = New-ScheduledTaskTrigger -AtStartup
+        Register-ScheduledTask -TaskName 'StackSmithAgent' -Action $action -Trigger $trigger -User 'SYSTEM' -RunLevel Highest -Force
+
+    - name: Start agent via scheduled task
+      win_shell: Start-ScheduledTask -TaskName 'StackSmithAgent'

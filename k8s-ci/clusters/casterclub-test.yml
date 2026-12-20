@@ -1,0 +1,46 @@
+## StackSmith K8s Cluster Spec — CASTERCLUB Test Cluster
+## Deploy/destroy/redeploy cycle for CI/CD validation
+##
+## Usage:
+##   stacksmith-k8s-ci create -f clusters/casterclub-test.yml
+##   stacksmith-k8s-ci status -f clusters/casterclub-test.yml
+##   stacksmith-k8s-ci destroy -f clusters/casterclub-test.yml
+
+name: mc1-ci-test
+k8s_version: "1.32"
+cni: flannel
+pod_cidr: "10.244.0.0/16"
+service_cidr: "10.96.0.0/12"
+
+# CASTERCLUB Hyper-V host
+hypervisor: CASTERCLUB
+hypervisor_ip: "10.3.2.152"
+agent_port: 9590
+
+# Golden image to clone (K8s 1.32.13 pre-baked — containerd, kubeadm, kubelet, kubectl, images pre-pulled)
+mc1m_image: "mc1m-k8s-1.32"
+dns_domain: "bthlcorp.local"
+
+control_plane:
+  name: ci-admin
+  vcpu: 4
+  ram_gb: 8
+  disk_gb: 60
+  ip: "10.3.3.36"
+
+workers:
+  count: 2
+  name_prefix: ci-node
+  vcpu: 4
+  ram_gb: 6
+  disk_gb: 40
+  ips:
+    - "10.3.3.37"
+    - "10.3.3.38"
+
+options:
+  ad_join: false
+  agent_install: true
+  pki_deploy: true
+  dns_register: true
+agent_token: "DUMMY_STACKSMITH_K8S_SECRET_B64"

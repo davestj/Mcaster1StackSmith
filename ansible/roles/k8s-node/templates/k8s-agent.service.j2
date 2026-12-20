@@ -1,0 +1,16 @@
+[Unit]
+Description=StackSmith K8s Node Agent
+After=kubelet.service
+
+[Service]
+Type=simple
+User=root
+ExecStart=/opt/stacksmith/bin/stacksmith-k8s-agent \
+  --cert /etc/ssl/mcaster1.local/fullchain.pem \
+  --key /etc/ssl/mcaster1.local/star.mcaster1.local.key \
+  --port {{ k8s_agent_port }}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

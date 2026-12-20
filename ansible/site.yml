@@ -1,0 +1,45 @@
+---
+# site.yml — Master provisioning playbook
+# Routes to role-specific tasks based on vm_roles list
+#
+# Usage: ansible-playbook site.yml -i 'IP,' -e '{"vm_hostname":"mc1-logs","vm_roles":["opensearch","loki"]}'
+
+- name: Provision VM with role-specific software
+  hosts: all
+  become: true
+
+  tasks:
+    - name: Include OpenSearch role
+      include_role:
+        name: opensearch
+      when: "'opensearch' in (vm_roles | default([]))"
+
+    - name: Include Graylog role
+      include_role:
+        name: graylog
+      when: "'graylog' in (vm_roles | default([]))"
+
+    - name: Include Loki role
+      include_role:
+        name: loki
+      when: "'loki' in (vm_roles | default([]))"
+
+    - name: Include MongoDB role
+      include_role:
+        name: mongodb
+      when: "'mongodb' in (vm_roles | default([]))"
+
+    - name: Include RADIUS role
+      include_role:
+        name: radius
+      when: "'radius' in (vm_roles | default([]))"
+
+    - name: Include mail role
+      include_role:
+        name: mail
+      when: "'mail' in (vm_roles | default([]))"
+
+    - name: Include Kubernetes node role
+      include_role:
+        name: k8s-node
+      when: "'k8s-node' in (vm_roles | default([]))"

@@ -1,0 +1,125 @@
+---
+# mongodb — Install and configure MongoDB 7.x on Debian 13
+#
+# Required vars: none (all have defaults)
+# Optional vars: mongodb_bind_ip, mongodb_port, mongodb_wiredtiger_cache_gb
+
+- name: Install prerequisite packages
+  apt:
+    name:
+      - gnupg
+      - curl
+      - apt-transport-https
+      - ca-certificates
+    state: present
+    update_cache: yes
+
+- name: Add MongoDB GPG key
+  ansible.builtin.get_url:
+    url: "https://www.mongodb.org/static/pgp/server-{{ mongodb_version }}.asc"
+    dest: "/usr/share/keyrings/mongodb-server-{{ mongodb_version }}.asc"
+    mode: '0644'
+    force: false
+
+- name: Dearmor MongoDB GPG key
+  ansible.builtin.shell: |
+    gpg --dearmor < /usr/share/keyrings/mongodb-server-{{ mongodb_version }}.asc \
+      > /usr/share/keyrings/mongodb-server-{{ mongodb_version }}.gpg
+  args:
+    creates: "/usr/share/keyrings/mongodb-server-{{ mongodb_version }}.gpg"
+
+- name: Add MongoDB apt repository
+  copy:
+    dest: "/etc/apt/sources.list.d/mongodb-org-{{ mongodb_version }}.list"
+    content: >-
+      deb [signed-by=/usr/share/keyrings/mongodb-server-{{ mongodb_version }}.gpg]
+      https://repo.mongodb.org/apt/debian bookworm/mongodb-org/{{ mongodb_version }} main
+    mode: '0644'
+  register: mongodb_repo_added
+
+- name: Update apt cache after adding MongoDB repo
+  apt:
+    update_cache: yes
+  when: mongodb_repo_added.changed
+
+- name: Install MongoDB packages
+  apt:
+    name:
+      - mongodb-org
+      - mongodb-org-server
+      - mongodb-org-shell
+      - mongodb-org-mongos
+      - mongodb-org-tools
+    state: present
+
+- name: Create MongoDB data directory
+  file:
+    path: "{{ mongodb_data_dir }}"
+    state: directory
+    owner: mongodb
+    group: mongodb
+    mode: '0755'
+
+- name: Create MongoDB log directory
+  file:
+    path: "{{ mongodb_log_dir }}"
+    state: directory
+    owner: mongodb
+    group: mongodb
+    mode: '0755'
+
+- name: Configure mongod.conf
+  copy:
+    dest: /etc/mongod.conf
+    owner: root
+    group: root
+    mode: '0644'
+    content: |
+      # MongoDB 7.x configuration — managed by Ansible
+      storage:
+        dbPath: {{ mongodb_data_dir }}
+        journal:
+          enabled: true
+        wiredTiger:
+          engineConfig:
+            cacheSizeGB: {{ mongodb_wiredtiger_cache_gb }}
+
+      systemLog:
+        destination: file
+        logAppend: true
+        path: {{ mongodb_log_dir }}/mongod.log
+
+      net:
+        port: {{ mongodb_port }}
+        bindIp: {{ mongodb_bind_ip }}
+        maxIncomingConnections: {{ mongodb_max_connections }}
+
+      processManagement:
+        timeZoneInfo: /usr/share/zoneinfo
+  notify: restart mongod
+
+- name: Enable and start mongod
+  systemd:
+    name: mongod
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for MongoDB to accept connections
+  wait_for:
+    host: 127.0.0.1
+    port: "{{ mongodb_port }}"
+    delay: 3
+    timeout: 60
+    state: started
+
+- name: Verify MongoDB is responding
+  command: mongosh --quiet --eval "db.adminCommand('ping')"
+  register: mongodb_ping
+  changed_when: false
+  retries: 5
+  delay: 5
+  until: mongodb_ping.rc == 0
+
+# --- Handlers ---
+# Handlers are defined inline via notify above; actual handler file below.

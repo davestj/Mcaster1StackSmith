@@ -1,0 +1,33 @@
+name: mc1-test-cluster
+k8s_version: "1.32"
+cni: flannel
+pod_cidr: "10.244.0.0/16"
+service_cidr: "10.96.0.0/12"
+hypervisor: mc1desktop
+hypervisor_ip: "10.3.3.179"
+agent_port: 9590
+mc1m_image: "golden-debian13-trixie"
+dns_domain: "bthlcorp.local"
+
+control_plane:
+  name: test-admin
+  vcpu: 4
+  ram_gb: 8
+  disk_gb: 60
+  ip: "10.3.3.245"
+
+workers:
+  count: 2
+  name_prefix: test-node
+  vcpu: 4
+  ram_gb: 6
+  disk_gb: 40
+  ips:
+    - "10.3.3.246"
+    - "10.3.3.247"
+
+options:
+  ad_join: false
+  agent_install: true
+  pki_deploy: true
+  dns_register: true
